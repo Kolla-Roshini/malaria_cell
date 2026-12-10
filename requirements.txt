@@ -1,5 +1,7 @@
-opencv-python
+
+streamlit
+opencv-python-headless
 numpy
 scikit-learn
 joblib
-Streamlit
+pillow
