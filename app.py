@@ -16,6 +16,11 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+# ---------------- PATHS ----------------
+
+BASE_DIR = Path(__file__).resolve().parent
+MODEL_PATH = BASE_DIR / "models" / "malaria_svm.joblib"
+
 # ---------------- CUSTOM CSS ----------------
 
 st.markdown("""
@@ -114,10 +119,13 @@ hr {
 
 # ---------------- MODEL LOADING ----------------
 
-MODEL_PATH = Path("models/malaria_svm.joblib")
-
 @st.cache_resource
 def load_model():
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(
+            f"Model file not found: {MODEL_PATH}"
+        )
+
     return joblib.load(MODEL_PATH)
 
 
@@ -125,12 +133,14 @@ def load_model():
 
 def extract_features(image):
 
+    # Resize image
     image = cv2.resize(
         image,
         (32, 32),
         interpolation=cv2.INTER_AREA
     )
 
+    # HSV histogram
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
 
     hist = cv2.calcHist(
@@ -143,7 +153,19 @@ def extract_features(image):
 
     hist = cv2.normalize(hist, hist).flatten()
 
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    # Grayscale image
+    gray = cv2.cvtColor(
+        image,
+        cv2.COLOR_BGR2GRAY
+    )
+
+    # HOG feature extraction
+    if not hasattr(cv2, "HOGDescriptor"):
+        raise RuntimeError(
+            "Your OpenCV installation does not provide "
+            "HOGDescriptor. Please reinstall opencv-python-headless "
+            "and redeploy the application."
+        )
 
     hog = cv2.HOGDescriptor(
         (32, 32),
@@ -155,6 +177,7 @@ def extract_features(image):
 
     hog_features = hog.compute(gray).flatten()
 
+    # Combine features
     features = np.concatenate((
         hist.astype(np.float32),
         hog_features.astype(np.float32)
@@ -215,7 +238,6 @@ st.markdown(
 c1, c2, c3 = st.columns(3)
 
 with c1:
-
     st.markdown("""
     <div class="section-card">
         <div class="small-muted">Technology</div>
@@ -225,7 +247,6 @@ with c1:
     """, unsafe_allow_html=True)
 
 with c2:
-
     st.markdown("""
     <div class="section-card">
         <div class="small-muted">Model</div>
@@ -235,7 +256,6 @@ with c2:
     """, unsafe_allow_html=True)
 
 with c3:
-
     st.markdown("""
     <div class="section-card">
         <div class="small-muted">Output Classes</div>
@@ -265,174 +285,146 @@ uploaded_file = st.file_uploader(
 
 if uploaded_file is not None:
 
-    pil_image = Image.open(uploaded_file).convert("RGB")
+    try:
+        pil_image = Image.open(uploaded_file).convert("RGB")
 
-    st.markdown("---")
+        st.markdown("---")
+        st.markdown("## 🖼️ Image Preview")
 
-    st.markdown("## 🖼️ Image Preview")
+        left, right = st.columns([1, 1])
 
-    left, right = st.columns([1, 1])
-
-    with left:
-
-        st.image(
-            pil_image,
-            caption="Uploaded Blood Cell Image",
-            use_container_width=True
-        )
-
-    with right:
-
-        st.markdown("""
-        <div class="section-card">
-            <h3>Image Information</h3>
-            <p class="small-muted">
-                Your image has been uploaded successfully.
-            </p>
-        </div>
-        """, unsafe_allow_html=True)
-
-        st.write("**File name:**", uploaded_file.name)
-
-        st.write(
-            "**Image dimensions:**",
-            f"{pil_image.width} × {pil_image.height}"
-        )
-
-        st.write(
-            "**Image format:**",
-            pil_image.format or "Image"
-        )
-
-    st.markdown("---")
-
-
-    # ---------------- CLASSIFICATION ----------------
-
-    if st.button("🔍 Analyze Cell Image", type="primary"):
-
-        try:
-
-            if not MODEL_PATH.exists():
-
-                st.error(
-                    "Trained SVM model not found. "
-                    "Please check the models folder."
-                )
-
-                st.stop()
-
-            model = load_model()
-
-            # Convert image to OpenCV format
-
-            rgb_image = np.array(pil_image)
-
-            image = cv2.cvtColor(
-                rgb_image,
-                cv2.COLOR_RGB2BGR
+        with left:
+            st.image(
+                pil_image,
+                caption="Uploaded Blood Cell Image",
+                use_container_width=True
             )
 
-            # Extract features
+        with right:
+            st.markdown("""
+            <div class="section-card">
+                <h3>Image Information</h3>
+                <p class="small-muted">
+                    Your image has been uploaded successfully.
+                </p>
+            </div>
+            """, unsafe_allow_html=True)
 
-            features = extract_features(image)
+            st.write("**File name:**", uploaded_file.name)
 
-            # Normalize features
+            st.write(
+                "**Image dimensions:**",
+                f"{pil_image.width} × {pil_image.height}"
+            )
 
-            normalizer = Normalizer(norm="l2")
+            st.write(
+                "**Image format:**",
+                pil_image.format or "Image"
+            )
 
-            features = normalizer.transform(features)
+        st.markdown("---")
 
-            # Predict class
+        # ---------------- CLASSIFICATION ----------------
 
-            prediction = model.predict(features)[0]
+        if st.button("🔍 Analyze Cell Image", type="primary"):
 
-            st.markdown("---")
+            try:
+                with st.spinner("Analyzing cell image..."):
 
-            st.markdown("## 📊 Classification Results")
+                    model = load_model()
 
-            if prediction == "Parasitized":
+                    # Convert RGB to OpenCV BGR
+                    rgb_image = np.array(pil_image)
 
-                st.markdown("""
-                <div class="result-positive">
-
-                    <div style="font-size:45px;">⚠️</div>
-
-                    <div class="small-muted">
-                        MODEL PREDICTION
-                    </div>
-
-                    <div class="result-label">
-                        Parasitized
-                    </div>
-
-                    <p>
-                        The model classified this image
-                        as Parasitized.
-                    </p>
-
-                </div>
-                """, unsafe_allow_html=True)
-
-            else:
-
-                st.markdown("""
-                <div class="result-negative">
-
-                    <div style="font-size:45px;">✓</div>
-
-                    <div class="small-muted">
-                        MODEL PREDICTION
-                    </div>
-
-                    <div class="result-label">
-                        Uninfected
-                    </div>
-
-                    <p>
-                        The model classified this image
-                        as Uninfected.
-                    </p>
-
-                </div>
-                """, unsafe_allow_html=True)
-
-
-            # ---------------- PROBABILITIES ----------------
-
-            if hasattr(model, "predict_proba"):
-
-                probabilities = model.predict_proba(features)[0]
-
-                st.markdown("### 📈 Class Probability")
-
-                for class_name, probability in zip(
-                    model.classes_,
-                    probabilities
-                ):
-
-                    percentage = float(probability) * 100
-
-                    st.write(
-                        f"**{class_name}** — {percentage:.2f}%"
+                    image = cv2.cvtColor(
+                        rgb_image,
+                        cv2.COLOR_RGB2BGR
                     )
 
-                    st.progress(float(probability))
+                    # Extract features
+                    features = extract_features(image)
 
-            st.success("Image classification completed!")
+                    # Normalize features
+                    normalizer = Normalizer(norm="l2")
+                    features = normalizer.transform(features)
 
+                    # Check feature compatibility
+                    if hasattr(model, "n_features_in_"):
+                        if features.shape[1] != model.n_features_in_:
+                            raise ValueError(
+                                f"Feature mismatch: app generated "
+                                f"{features.shape[1]} features, but "
+                                f"the model expects "
+                                f"{model.n_features_in_}. "
+                                "Check that training and app feature "
+                                "extraction are identical."
+                            )
 
-        except FileNotFoundError:
+                    # Predict class
+                    prediction = model.predict(features)[0]
 
-            st.error(
-                "Model file not found. "
-                "Check models/malaria_svm.joblib."
-            )
+                st.markdown("---")
+                st.markdown("## 📊 Classification Results")
 
-        except Exception as e:
+                if prediction == "Parasitized":
 
-            st.error(f"Something went wrong: {e}")
+                    st.markdown("""
+                    <div class="result-positive">
+                        <div style="font-size:45px;">⚠️</div>
+                        <div class="small-muted">MODEL PREDICTION</div>
+                        <div class="result-label">Parasitized</div>
+                        <p>
+                            The model classified this image
+                            as Parasitized.
+                        </p>
+                    </div>
+                    """, unsafe_allow_html=True)
 
+                else:
+
+                    st.markdown("""
+                    <div class="result-negative">
+                        <div style="font-size:45px;">✓</div>
+                        <div class="small-muted">MODEL PREDICTION</div>
+                        <div class="result-label">Uninfected</div>
+                        <p>
+                            The model classified this image
+                            as Uninfected.
+                        </p>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+                # ---------------- PROBABILITIES ----------------
+
+                if hasattr(model, "predict_proba"):
+
+                    probabilities = model.predict_proba(features)[0]
+
+                    st.markdown("### 📈 Class Probability")
+
+                    for class_name, probability in zip(
+                        model.classes_,
+                        probabilities
+                    ):
+
+                        percentage = float(probability) * 100
+
+                        st.write(
+                            f"**{class_name}** — {percentage:.2f}%"
+                        )
+
+                        st.progress(float(probability))
+
+                st.success("Image classification completed!")
+
+            except FileNotFoundError as e:
+                st.error(str(e))
+
+            except Exception as e:
+                st.error(f"Something went wrong: {e}")
+
+    except Exception as e:
+        st.error(f"Unable to read the uploaded image: {e}")
 
 
 # ---------------- DISCLAIMER ----------------
